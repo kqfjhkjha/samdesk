@@ -159,6 +159,35 @@ jobs:
             Write-Host "Warning: usbmmidd download skipped"
           }
 
+      - name: Upload compiled Windows application
+        uses: actions/upload-artifact@v4
+        with:
+          name: SamDesk-Portable-Windows-x64
+          path: ./rustdesk/
+          if-no-files-found: error
+
+      - name: Prepare missing branded splash label
+        shell: powershell
+        run: |
+          $label = Join-Path (Get-Location) 'libs/portable/src/res/label.png'
+          if (-not (Test-Path $label)) {
+            Add-Type -AssemblyName System.Drawing
+            $bitmap = New-Object System.Drawing.Bitmap(96, 32)
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            $font = New-Object System.Drawing.Font('Segoe UI', 13, [System.Drawing.FontStyle]::Bold)
+            try {
+              $graphics.Clear([System.Drawing.Color]::FromArgb(90, 90, 120))
+              $graphics.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+              $graphics.DrawString('SamDesk', $font, [System.Drawing.Brushes]::White, [single]0, [single]4)
+              $bitmap.Save($label, [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally {
+              $font.Dispose()
+              $graphics.Dispose()
+              $bitmap.Dispose()
+            }
+          }
+          if (-not (Test-Path $label)) { throw 'Splash label missing' }
+
       - name: Find Runner.res
         continue-on-error: true
         shell: bash
