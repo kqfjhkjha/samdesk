@@ -67,7 +67,7 @@ lazy_static::lazy_static! {
     static ref STATUS: RwLock<Status> = RwLock::new(Status::load());
     static ref TRUSTED_DEVICES: RwLock<(Vec<TrustedDevice>, bool)> = Default::default();
     static ref ONLINE: Mutex<HashMap<String, i64>> = Default::default();
-    pub static ref PROD_RENDEZVOUS_SERVER: RwLock<String> = RwLock::new("".to_owned());
+    pub static ref PROD_RENDEZVOUS_SERVER: RwLock<String> = RwLock::new(SAMDESK_SERVER.to_owned());
     pub static ref EXE_RENDEZVOUS_SERVER: RwLock<String> = Default::default();
     pub static ref APP_NAME: RwLock<String> = RwLock::new("SamDesk".to_owned());
     static ref KEY_PAIR: Mutex<Option<KeyPair>> = Default::default();
@@ -114,8 +114,30 @@ const CHARS: &[char] = &[
     'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
 ];
 
-pub const RENDEZVOUS_SERVERS: &[&str] = &["rs-ny.rustdesk.com"];
+// SamDesk's verified production rendezvous identity. The upstream public
+// network key stays separate, for explicit requests to the RustDesk network.
+pub const SAMDESK_SERVER: &str = "samdesk.mandegaracc.com";
+pub const SAMDESK_SERVER_PUB_KEY: &str = "aZgnAQyIcvWevws+MiP6qCZeLOJoSP8oSAJiyTu46fg=";
+pub const RENDEZVOUS_SERVERS: &[&str] = &[SAMDESK_SERVER];
 pub const RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
+
+pub fn is_samdesk_server(server: &str) -> bool {
+    let host = server.strip_suffix(":21116").unwrap_or(server);
+    let host = host.strip_suffix('.').unwrap_or(host);
+    host.eq_ignore_ascii_case(SAMDESK_SERVER) || host == "89.46.217.203"
+}
+
+#[cfg(test)]
+#[test]
+fn samdesk_identity_is_scoped_to_its_server() {
+    assert!(is_samdesk_server(SAMDESK_SERVER));
+    assert!(is_samdesk_server("SAMDESK.MANDEGARACC.COM.:21116"));
+    assert!(is_samdesk_server("89.46.217.203:21116"));
+    assert!(!is_samdesk_server("samdesk.mandegaracc.com.evil.example"));
+    assert!(!is_samdesk_server("samdesk.mandegaracc.com:21117"));
+    assert!(!is_samdesk_server("rs-ny.rustdesk.com"));
+    assert!(!is_samdesk_server(""));
+}
 
 pub const RENDEZVOUS_PORT: i32 = 21116;
 pub const RELAY_PORT: i32 = 21117;
