@@ -42,8 +42,8 @@ fn make_tray() -> hbb_common::ResultType<()> {
 
     #[cfg(windows)]
     unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{SetCursor, LoadCursorW, IDC_ARROW};
-        SetCursor(LoadCursorW(0, IDC_ARROW));
+        use winapi::um::winuser::{LoadCursorW, SetCursor, IDC_ARROW};
+        SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW));
     }
 
     let icon;
