@@ -2110,9 +2110,14 @@ pub fn decode64<T: AsRef<[u8]>>(input: T) -> Result<Vec<u8>, base64::DecodeError
 
 pub async fn get_key(sync: bool) -> String {
     #[cfg(windows)]
-    if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {
-        if !lic.key.is_empty() {
-            return lic.key;
+    let license = crate::platform::windows::get_license_from_exe_name().ok();
+    #[cfg(windows)]
+    if let Some(lic) = license.as_ref() {
+        if config::is_samdesk_server(&lic.host) {
+            return config::SAMDESK_SERVER_PUB_KEY.to_owned();
+        }
+        if !lic.host.is_empty() && !lic.key.is_empty() {
+            return lic.key.clone();
         }
     }
     #[cfg(target_os = "ios")]
@@ -2124,6 +2129,27 @@ pub async fn get_key(sync: bool) -> String {
         let mut options = crate::ipc::get_options_async().await;
         options.remove("key").unwrap_or_default()
     };
+    // The local service's IPC options have now been read. Pin the new key
+    // only for our known production server, so old saved keys cannot keep
+    // a SamDesk upgrade disconnected. Other server identities are unchanged.
+    let server = Config::get_rendezvous_server();
+    #[cfg(windows)]
+    let server = license
+        .as_ref()
+        .filter(|lic| !lic.host.is_empty())
+        .map(|lic| lic.host.as_str())
+        .unwrap_or(server.as_str());
+    #[cfg(not(windows))]
+    let server = server.as_str();
+    if config::is_samdesk_server(server) {
+        return config::SAMDESK_SERVER_PUB_KEY.to_owned();
+    }
+    #[cfg(windows)]
+    if let Some(lic) = license {
+        if !lic.key.is_empty() {
+            return lic.key;
+        }
+    }
     if key.is_empty() {
         key = config::RS_PUB_KEY.to_owned();
     }
