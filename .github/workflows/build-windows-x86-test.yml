@@ -1,0 +1,148 @@
+name: Build SamDesk Windows x86 (test)
+
+on:
+  push:
+    branches: [samdesk-key-recovery-x86-20261231]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LLVM_VERSION: "15.0.6"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+
+jobs:
+  build-x86:
+    runs-on: windows-2022
+    steps:
+      - name: Export cache environment
+        uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: Checkout source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install x86 LLVM
+        uses: rustdesk-org/install-llvm-action-32bit@6aa7d9ad3df84dff01cd4596dd0fc880a7f47fce
+        with:
+          version: "15.0.6"
+
+      - name: Install x86 Rust nightly
+        shell: bash
+        run: |
+          rustup toolchain install nightly-2023-10-13-i686-pc-windows-msvc --target i686-pc-windows-msvc --component rustfmt --profile minimal --no-self-update --force-non-host
+          rustup default nightly-2023-10-13-i686-pc-windows-msvc --force-non-host
+
+      - name: Setup pinned vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+          doNotCache: false
+
+      - name: Install x86 native dependencies
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: x86-windows-static
+        shell: bash
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet x86-windows-static --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Prepare x86 Sciter source
+        shell: bash
+        run: |
+          python3 res/inline-sciter.py
+          sed -i 's/branch = "dyn"/branch = "dyn_x86"/g' ./Cargo.toml
+          cargo update -p sciter-rs --precise 674e07d3066ca9a92ced3816203ab6b652629d1e
+
+      - name: Test production key scoping
+        run: cargo test --locked -p hbb_common --lib samdesk_identity_is_scoped_to_its_server
+
+      - name: Compile SamDesk x86
+        shell: bash
+        run: |
+          cargo build --locked --features inline,vram,hwcodec --release --bins
+          mkdir -p ./Release
+          cp ./target/release/rustdesk.exe ./Release/rustdesk.exe
+          curl --fail --location --retry 2 -o ./Release/sciter.dll https://github.com/c-smile/sciter-sdk/raw/master/bin.win/x32/sciter.dll
+          curl --fail --location --retry 2 -o ./usbmmidd_v2.zip https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip
+          unzip usbmmidd_v2.zip
+          rm -rf ./usbmmidd_v2/deviceinstaller.exe ./usbmmidd_v2/usbmmidd.bat
+          mv ./usbmmidd_v2 ./Release
+          cp ./res/icon.ico ./Release/samdesk.ico
+
+      - name: Verify executable architecture
+        shell: powershell
+        run: |
+          $stream = [System.IO.File]::OpenRead((Resolve-Path './Release/rustdesk.exe'))
+          $reader = New-Object System.IO.BinaryReader($stream)
+          try {
+            if ($reader.ReadUInt16() -ne 0x5A4D) { throw 'Not an MZ executable' }
+            $stream.Position = 0x3c
+            $stream.Position = $reader.ReadUInt32()
+            if ($reader.ReadUInt32() -ne 0x4550) { throw 'Invalid PE header' }
+            if ($reader.ReadUInt16() -ne 0x14c) { throw 'Unexpected architecture; expected x86' }
+          } finally { $reader.Dispose() }
+          Get-FileHash ./Release/rustdesk.exe -Algorithm SHA256
+
+      - name: Upload compiled Windows x86 application
+        uses: actions/upload-artifact@v4
+        with:
+          name: SamDesk-Portable-Folder-Windows-x86
+          path: ./Release/
+          if-no-files-found: error
+
+      - name: Prepare missing branded splash label
+        shell: powershell
+        run: |
+          $label = Join-Path (Get-Location) 'libs/portable/src/res/label.png'
+          if (-not (Test-Path $label)) {
+            Add-Type -AssemblyName System.Drawing
+            $bitmap = New-Object System.Drawing.Bitmap(96, 32)
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            $font = New-Object System.Drawing.Font('Segoe UI', 13, [System.Drawing.FontStyle]::Bold)
+            try {
+              $graphics.Clear([System.Drawing.Color]::FromArgb(90, 90, 120))
+              $graphics.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+              $graphics.DrawString('SamDesk', $font, [System.Drawing.Brushes]::White, [single]0, [single]4)
+              $bitmap.Save($label, [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally {
+              $font.Dispose()
+              $graphics.Dispose()
+              $bitmap.Dispose()
+            }
+          }
+          if (-not (Test-Path $label)) { throw 'Splash label missing' }
+
+      - name: Package portable and installer
+        shell: bash
+        run: |
+          sed -i '/dpiAware/d' res/manifest.xml
+          pushd ./libs/portable
+          pip3 install -r requirements.txt
+          python3 ./generate.py -f ../../Release/ -o . -e ../../Release/rustdesk.exe
+          popd
+          mkdir -p ./Output
+          cp ./target/release/rustdesk-portable-packer.exe ./Output/SamDesk-x86-install.exe
+          cp ./target/release/rustdesk-portable-packer.exe ./Output/SamDesk-x86-portable.exe
+
+      - name: Upload installer x86
+        uses: actions/upload-artifact@v4
+        with:
+          name: SamDesk-Installer-Windows-x86
+          path: ./Output/SamDesk-x86-install.exe
+          if-no-files-found: error
+
+      - name: Upload single-file portable x86
+        uses: actions/upload-artifact@v4
+        with:
+          name: SamDesk-Portable-Windows-x86
+          path: ./Output/SamDesk-x86-portable.exe
+          if-no-files-found: error
