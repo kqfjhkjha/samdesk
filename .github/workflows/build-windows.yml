@@ -2,7 +2,7 @@ name: Build SamDesk Windows
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, samdesk-key-recovery-20261231 ]
   workflow_dispatch:
 
 env:
@@ -11,6 +11,7 @@ env:
   RUST_VERSION: "1.75"
   LLVM_VERSION: "15.0.6"
   FLUTTER_VERSION: "3.24.5"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
 
 jobs:
   generate_bridge:
@@ -97,9 +98,27 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: x86_64-pc-windows-msvc
+          components: "rustfmt"
+
+      - name: Setup pinned vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: false
+
+      - name: Install Windows build dependencies
+        shell: bash
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
 
       - name: Clean Cargo cache
         run: cargo clean
+
+      - name: Test production key scoping
+        run: cargo test --locked -p hbb_common --lib samdesk_identity_is_scoped_to_its_server
 
       - name: Install flutter
         uses: subosito/flutter-action@v2
@@ -122,6 +141,7 @@ jobs:
         shell: powershell
         run: |
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           mv ./flutter/build/windows/x64/runner/Release ./rustdesk
           Copy-Item -Path ./flutter/windows/runner/resources/app_icon.ico -Destination ./rustdesk/icon.ico -Force
           Copy-Item -Path ./flutter/windows/runner/resources/app_icon.ico -Destination ./rustdesk/samdesk.ico -Force
